@@ -15,6 +15,25 @@ from sklearn.preprocessing import OrdinalEncoder, LabelEncoder
 import src.spectralexplain as spex
 
 
+TABPFN_MODEL_VERSIONS = {
+    "v2": "V2",
+    "v2.5": "V2_5",
+    "v2.6": "V2_6",
+    "v3": "V3",
+}
+
+
+def normalize_tabpfn_version(tabpfn_version):
+    """Return a canonical TabPFN model version such as ``v2.6``."""
+    normalized = str(tabpfn_version).strip().lower()
+    if not normalized.startswith("v"):
+        normalized = f"v{normalized}"
+    if normalized not in TABPFN_MODEL_VERSIONS:
+        choices = ", ".join(TABPFN_MODEL_VERSIONS)
+        raise ValueError(f"Unsupported TabPFN version {tabpfn_version!r}; choose one of: {choices}")
+    return normalized
+
+
 def load_talent_data(dataset_name, data_dir="Talent_data"):
     """
     Load dataset from Talent_data folder.
@@ -108,7 +127,8 @@ def process_talent_dataset(
     num_samples=None,
     index_types=None,
     output_dir='talent_interaction_result',
-    data_dir="Talent_data"
+    data_dir="Talent_data",
+    tabpfn_version='v3',
 ):
     """
     Process a single Talent dataset and save interaction results.
@@ -119,12 +139,15 @@ def process_talent_dataset(
         index_types: List of interaction index types to compute (default: ["fbii", "fsii", "stii", "bii", "sii", "fourier", "mobius"])
         output_dir: Output directory for saved files (default: 'talent_interaction_result')
         data_dir: Root directory containing dataset folders (default: 'Talent_data')
+        tabpfn_version: TabPFN model version: v2, v2.5, v2.6, or v3
     
     Returns:
         tuple: (result_data, summary_data) dictionaries
     """
-    # Create output directory if it doesn't exist
-    output_path = Path(output_dir)
+    tabpfn_version = normalize_tabpfn_version(tabpfn_version)
+
+    # Keep outputs from different foundation-model versions isolated.
+    output_path = Path(output_dir) / f"tabpfn_{tabpfn_version.replace('.', '_')}"
     output_path.mkdir(parents=True, exist_ok=True)
     
     # Load data
@@ -148,14 +171,18 @@ def process_talent_dataset(
         os.environ["TABPFN_ALLOW_CPU_LARGE_DATASET"] = "1"
     
     # Train model using training set
-    print("\n=== Training TabPFN Model ===")
+    print(f"\n=== Training TabPFN {tabpfn_version} Model ===")
     print(f"Using device: {device_to_use}")
     print(f"Training set size: {X_train.shape[0]} samples")
     
     
     # Create model, set device and ignore_pretraining_limits (if GPU is not available)
     from tabpfn import TabPFNRegressor
-    model = TabPFNRegressor(
+    from tabpfn.constants import ModelVersion
+
+    model_version = getattr(ModelVersion, TABPFN_MODEL_VERSIONS[tabpfn_version])
+    model = TabPFNRegressor.create_default_for_version(
+        model_version,
         device=device_to_use,
         ignore_pretraining_limits=not torch.cuda.is_available()
     )
@@ -259,6 +286,7 @@ def process_talent_dataset(
         result_data = {
             'dataset_name': dataset_name,
             'task_type': info['task_type'],
+            'tabpfn_version': tabpfn_version,
             'num_numeric_features': info['n_num_features'],
             'num_categorical_features': info['n_cat_features'],
             'num_samples_processed': num_samples_to_process,
@@ -319,6 +347,7 @@ def process_talent_dataset(
         summary_data = {
             'dataset_name': dataset_name,
             'task_type': info['task_type'],
+            'tabpfn_version': tabpfn_version,
             'num_numeric_features': info['n_num_features'],
             'num_categorical_features': info['n_cat_features'],
             'num_samples': summary['num_samples'],

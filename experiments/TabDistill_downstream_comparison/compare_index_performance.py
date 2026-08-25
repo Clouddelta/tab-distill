@@ -10,6 +10,7 @@ Example:
 """
 
 import argparse
+import json
 import os
 import re
 import time
@@ -18,7 +19,6 @@ import openml
 from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score, accuracy_score, log_loss
 import numpy as np
 import pandas as pd
-import pickle
 import matplotlib.pyplot as plt
 from interpret.glassbox import ExplainableBoostingRegressor
 from typing import Dict, List, Tuple
@@ -58,14 +58,14 @@ def _infer_task_type_from_y(y_series: pd.Series) -> str:
 
 def find_available_indices(task_id, interaction_dir='./interaction_12_14_2025'):
     """Find all available index types for a given task_id."""
-    pattern = os.path.join(interaction_dir, f'interactions_summary_{task_id}_*.pkl')
+    pattern = os.path.join(interaction_dir, f'interactions_summary_{task_id}_*.json')
     files = glob.glob(pattern)
     
     indices = []
     for file in files:
-        # Extract index from filename: interactions_summary_{task_id}_{index}.pkl
+        # Extract index from filename: interactions_summary_{task_id}_{index}.json
         basename = os.path.basename(file)
-        match = re.match(rf'interactions_summary_{task_id}_(.+)\.pkl', basename)
+        match = re.fullmatch(rf'interactions_summary_{task_id}_(.+)\.json', basename)
         if match:
             index = match.group(1)
             indices.append(index)
@@ -74,13 +74,23 @@ def find_available_indices(task_id, interaction_dir='./interaction_12_14_2025'):
 
 
 def load_interaction_data(task_id, index, interaction_dir='./interaction_12_14_2025'):
-    """Load interaction data from pickle file for a specific index."""
-    pickle_path = os.path.join(interaction_dir, f'interactions_summary_{task_id}_{index}.pkl')
-    if not os.path.exists(pickle_path):
-        raise FileNotFoundError(f"Pickle file not found: {pickle_path}")
-    
-    with open(pickle_path, 'rb') as f:
-        data = pickle.load(f)
+    """Load interaction data from a JSON file for a specific index."""
+    json_path = os.path.join(interaction_dir, f'interactions_summary_{task_id}_{index}.json')
+    if not os.path.exists(json_path):
+        raise FileNotFoundError(f"JSON file not found: {json_path}")
+
+    with open(json_path, encoding='utf-8') as f:
+        data = json.load(f)
+
+    # The interaction search stores tuple-like keys as explicit feature arrays.
+    data['interaction_counts'] = {
+        tuple(record['features']): record['count']
+        for record in data['interaction_counts']
+    }
+    data['interaction_frequencies'] = {
+        tuple(record['features']): record['frequency_percent']
+        for record in data['interaction_frequencies']
+    }
     return data
 
 
@@ -447,7 +457,7 @@ def main():
     )
     parser.add_argument('--interaction-dir', type=str,
                         default=str(os.path.join(os.path.dirname(__file__), '..', 'interaction_search', 'interaction_output')),
-                        help='Directory containing interaction pickle files (default: ../interaction_search/interaction_output)')
+                        help='Directory containing interaction JSON files (default: ../interaction_search/interaction_output)')
     parser.add_argument('--no-show', action='store_true',
                         help='Do not display matplotlib windows (useful when saving plots)')
     parser.add_argument('--indices', type=str, nargs='+', default=None,

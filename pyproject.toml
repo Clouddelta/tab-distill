@@ -12,16 +12,25 @@ dependencies = [
 	"sparse-transform>=0.2.1",
 	"amlt>=10.16.5",
 	"tabicl>=0.1.4",
-	"tabpfn>=6.3.1",
+	"tabpfn==8.2.0",
+	"torch==2.9.1",
 	"imodels>=2.0.4",
 ]
 
 [tool.uv.sources]
 amlt = { index = "msr" }
+torch = [
+	{ index = "pytorch-cu130", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
 
 [[tool.uv.index]]
 name = "msr"
 url = "https://msrpypi.azurewebsites.net/stable/leloojoo"
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
 
 
 [build-system]

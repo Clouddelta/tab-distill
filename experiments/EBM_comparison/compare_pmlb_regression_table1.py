@@ -5,10 +5,11 @@ decision tree, XGBoost, TabPFN, and PyGAM (same FBII interactions).
 Interaction tuples are read from ``PMLB_reg_interaction/clean_results_*_3way.csv``:
 rows with ``Index == fbii`` and ``Num_Interactions == 4``.
 
-Each completed task writes one CSV under ``Table1/result/``.
+Each completed task writes one version-tagged CSV under ``result/``.
 
-Dependencies: pmlb, scikit-learn, interpret-core, xgboost, pygam; TabPFN uses a lazy
-import of ``torch`` and ``tabpfn_extensions`` (if missing, that row records the error).
+Dependencies: pmlb, scikit-learn, interpret-core, xgboost, pygam, tabpfn; TabPFN uses
+lazy imports of ``torch`` and the core ``tabpfn`` package (if missing, that row records
+the error).
 Train/test split: ``test_size=0.2``, ``random_state=42`` (same preprocessing style as
 ``PyGam/interaction/compare_gam_regression_methods.py``).
 """
@@ -40,6 +41,7 @@ RESULT_DIR = SCRIPT_DIR / "result"
 RANDOM_STATE = 42
 TEST_SIZE = 0.2
 N_INTERACTIONS = 4
+TABPFN_VERSION_CHOICES = ("v2", "v2.5", "v2.6", "v3")
 
 
 def extract_task_name(csv_path: Path) -> str:
@@ -198,7 +200,17 @@ def fit_predict_metrics(model, X_train, y_train, X_test, y_test) -> tuple[float,
     return train_s, regression_metrics(y_test, y_pred)
 
 
-def run_task(task: str, interaction_csv: Path) -> pd.DataFrame:
+def run_task(
+    task: str,
+    interaction_csv: Path,
+    tabpfn_version: str = "v3",
+) -> pd.DataFrame:
+    if tabpfn_version not in TABPFN_VERSION_CHOICES:
+        raise ValueError(
+            f"unsupported TabPFN version {tabpfn_version!r}; "
+            f"choose from {TABPFN_VERSION_CHOICES}"
+        )
+
     row_meta = load_fbii_interactions_row(interaction_csv)
     if row_meta is None:
         raise RuntimeError(f"no fbii row with Num_Interactions={N_INTERACTIONS} in {interaction_csv}")
@@ -302,10 +314,18 @@ def run_task(task: str, interaction_csv: Path) -> pd.DataFrame:
             _row(task, "XGBoost", float("nan"), None, empty_inter, error=repr(exc))
         )
 
-    # --- TabPFN (lazy import: optional if tabpfn_extensions not installed) ---
+    # --- TabPFN (lazy import so other rows can still run if TabPFN is unavailable) ---
     try:
         import torch
-        from tabpfn_extensions import TabPFNRegressor
+        from tabpfn import TabPFNRegressor
+        from tabpfn.constants import ModelVersion
+
+        model_versions = {
+            "v2": ModelVersion.V2,
+            "v2.5": ModelVersion.V2_5,
+            "v2.6": ModelVersion.V2_6,
+            "v3": ModelVersion.V3,
+        }
 
         if torch.cuda.is_available():
             device_to_use = "cuda"
@@ -316,16 +336,29 @@ def run_task(task: str, interaction_csv: Path) -> pd.DataFrame:
             os.environ.setdefault("TABPFN_ALLOW_CPU_LARGE_DATASET", "1")
 
         t0 = time.perf_counter()
-        tab = TabPFNRegressor(device=device_to_use, ignore_pretraining_limits=ignore_limits)
+        tab = TabPFNRegressor.create_default_for_version(
+            model_versions[tabpfn_version],
+            device=device_to_use,
+            ignore_pretraining_limits=ignore_limits,
+        )
         tab.fit(X_train, y_train)
         train_s = time.perf_counter() - t0
         y_pred = tab.predict(X_test)
         y_pred = np.asarray(y_pred, dtype=np.float64).ravel()
         metrics = regression_metrics(y_test, y_pred)
-        rows.append(_row(task, "TabPFN", train_s, metrics, empty_inter))
+        rows.append(
+            _row(task, f"TabPFN_{tabpfn_version}", train_s, metrics, empty_inter)
+        )
     except Exception as exc:  # noqa: BLE001
         rows.append(
-            _row(task, "TabPFN", float("nan"), None, empty_inter, error=repr(exc))
+            _row(
+                task,
+                f"TabPFN_{tabpfn_version}",
+                float("nan"),
+                None,
+                empty_inter,
+                error=repr(exc),
+            )
         )
 
     # --- PyGAM + same FBII interactions ---
@@ -356,7 +389,9 @@ def run_task(task: str, interaction_csv: Path) -> pd.DataFrame:
             )
         )
 
-    return pd.DataFrame(rows)
+    result = pd.DataFrame(rows)
+    result.insert(2, "TabPFN_Version", tabpfn_version)
+    return result
 
 
 def main():
@@ -366,6 +401,12 @@ def main():
         nargs="*",
         default=None,
         help="PMLB regression task names (default: all tasks with interaction CSVs)",
+    )
+    parser.add_argument(
+        "--tabpfn-version",
+        choices=TABPFN_VERSION_CHOICES,
+        default="v3",
+        help="TabPFN model generation to benchmark (default: v3)",
     )
     args = parser.parse_args()
 
@@ -389,12 +430,16 @@ def main():
 
         print(f"=== {task} ===", flush=True)
         try:
-            out_df = run_task(task, path)
+            out_df = run_task(task, path, tabpfn_version=args.tabpfn_version)
         except Exception as exc:  # noqa: BLE001
             print(f"  failed: {exc}", flush=True)
             continue
 
-        out_path = RESULT_DIR / f"{task}_regression_method_compare.csv"
+        version_tag = args.tabpfn_version.replace(".", "_")
+        out_path = (
+            RESULT_DIR
+            / f"{task}_tabpfn-{version_tag}_regression_method_compare.csv"
+        )
         out_df.to_csv(out_path, index=False)
         print(f"  -> wrote {out_path} ({len(out_df)} rows)", flush=True)
 

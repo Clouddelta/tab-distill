@@ -17,11 +17,12 @@ This script sequentially executes:
      Writes result/rank/summary_avg_rank_by_method.csv.
 
 Prerequisites:
-    pip install interpret pmlb pygam scikit-learn xgboost tabpfn-extensions
+    pip install interpret pmlb pygam scikit-learn xgboost tabpfn
 
 Usage:
-    python run.py                  # Full pipeline
-    python run.py --steps 2 3      # Only ranking + aggregation (skip model fitting)
+    python run.py                              # Full pipeline with TabPFN v3
+    python run.py --tabpfn-version v2.6        # Select a TabPFN generation
+    python run.py --steps 2 3                  # Only ranking + aggregation
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ import time
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+TABPFN_VERSION_CHOICES = ("v2", "v2.5", "v2.6", "v3")
 
 PIPELINE = [
     ("compare_pmlb_regression_table1.py", "Fit models and compare methods on PMLB datasets"),
@@ -49,6 +51,12 @@ def main():
     parser.add_argument(
         "--steps", type=int, nargs="+", default=None,
         help="Which steps to run (1-indexed). Default: all three steps.",
+    )
+    parser.add_argument(
+        "--tabpfn-version",
+        choices=TABPFN_VERSION_CHOICES,
+        default="v3",
+        help="TabPFN model generation passed to model fitting (default: v3).",
     )
     args = parser.parse_args()
 
@@ -67,8 +75,11 @@ def main():
         print(f"{'='*60}\n")
 
         t0 = time.time()
+        command = [sys.executable, str(SCRIPT_DIR / script)]
+        if step_num == 1:
+            command.extend(["--tabpfn-version", args.tabpfn_version])
         result = subprocess.run(
-            [sys.executable, str(SCRIPT_DIR / script)],
+            command,
             cwd=str(SCRIPT_DIR),
         )
         elapsed = time.time() - t0

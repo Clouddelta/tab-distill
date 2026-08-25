@@ -3,7 +3,7 @@ from sklearn.preprocessing import OrdinalEncoder, LabelEncoder
 from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score, accuracy_score
 import numpy as np
 import pandas as pd
-import pickle
+import json
 import os
 from pathlib import Path
 from collections import Counter
@@ -11,6 +11,24 @@ import src.config
 import os
 import src.spectralexplain as spex
 import joblib
+
+
+def _interaction_records(interaction_mapping, value_field):
+    """Convert tuple-keyed interaction values to portable JSON records."""
+    return [
+        {
+            "features": [int(feature) for feature in interaction],
+            value_field: value,
+        }
+        for interaction, value in interaction_mapping.items()
+    ]
+
+
+def _write_json(path, data):
+    """Write human-readable, standards-compliant UTF-8 JSON."""
+    with path.open("w", encoding="utf-8") as file:
+        json.dump(data, file, ensure_ascii=False, indent=2, allow_nan=False)
+        file.write("\n")
 
 
 def _openml_get_task(task_id):
@@ -173,7 +191,32 @@ def get_data(task_id):
     print(f"y_test dtype: {y_test.dtype}, shape: {y_test.shape}, unique values: {np.unique(y_test)[:10]}")
     return dataset, task_type, X_train, X_test, y_train, y_test
 
-def get_fitted_model(task_type, X_train, y_train, model_type='tabpfn'):
+TABPFN_MODEL_VERSIONS = {
+    "v2": "V2",
+    "v2.5": "V2_5",
+    "v2.6": "V2_6",
+    "v3": "V3",
+}
+
+
+def normalize_tabpfn_version(tabpfn_version):
+    """Return a canonical TabPFN model version such as ``v2.6``."""
+    normalized = str(tabpfn_version).strip().lower()
+    if not normalized.startswith("v"):
+        normalized = f"v{normalized}"
+    if normalized not in TABPFN_MODEL_VERSIONS:
+        choices = ", ".join(TABPFN_MODEL_VERSIONS)
+        raise ValueError(f"Unsupported TabPFN version {tabpfn_version!r}; choose one of: {choices}")
+    return normalized
+
+
+def get_fitted_model(
+    task_type,
+    X_train,
+    y_train,
+    model_type='tabpfn',
+    tabpfn_version='v3',
+):
     ######################################################## TABPFN ########################################################
     # import torch
     # Check if GPU is available
@@ -194,31 +237,29 @@ def get_fitted_model(task_type, X_train, y_train, model_type='tabpfn'):
     device_to_use = 'cpu'
 
     # Train model using training set - select appropriate model based on task type
-    print(f"\n=== Training TabPFN Model ({task_type}) ===")
+    tabpfn_version = normalize_tabpfn_version(tabpfn_version)
+    print(f"\n=== Training TabPFN {tabpfn_version} Model ({task_type}) ===")
     print(f"Using device: {device_to_use}")
     print(f"Training set size: {X_train.shape[0]} samples")
 
     # Create model, set device and ignore_pretraining_limits (if GPU is not available)
     # os.environ['TABPFN_MODEL_CACHE_DIR'] = src.config.cache_dir_tabpfn
     if model_type == 'tabpfn':
+        from tabpfn import TabPFNClassifier, TabPFNRegressor
+        from tabpfn.constants import ModelVersion
+
+        model_version = getattr(ModelVersion, TABPFN_MODEL_VERSIONS[tabpfn_version])
+        estimator_class = (
+            TabPFNClassifier if task_type == "classification" else TabPFNRegressor
+        )
+        model = estimator_class.create_default_for_version(
+            model_version,
+            device=device_to_use,
+            ignore_pretraining_limits=True,
+        )
         if task_type == "classification":
-            from tabpfn.classifier import TabPFNClassifier
-            model = TabPFNClassifier(
-                device=device_to_use,
-                ignore_pretraining_limits=True,
-                # ignore_pretraining_limits=not torch.cuda.is_available(),  # Allow CPU run if GPU is not available
-                # model_path=os.path.join(src.config.cache_dir_tabpfn, 'tabpfn-v2.5-classifier-v2.5_default.ckpt'),
-            )
             n_classes = len(np.unique(y_train))
             print(f"Number of classes: {n_classes}")
-        else:
-            from tabpfn.regressor import TabPFNRegressor
-            model = TabPFNRegressor(
-                device=device_to_use,
-                ignore_pretraining_limits=True,
-                # ignore_pretraining_limits=not torch.cuda.is_available(),  # Allow CPU run if GPU is not available
-                # model_path=os.path.join(src.config.cache_dir_tabpfn, 'tabpfn-v2.5-regressor-v2.5_default.ckpt'),
-            )
     
     elif model_type == 'rulefit':
         from imodels import RuleFitClassifier, RuleFitRegressor
@@ -242,24 +283,15 @@ def get_fitted_model(task_type, X_train, y_train, model_type='tabpfn'):
     elif model_type == 'tabicl':
         if task_type == "classification":
             from tabicl import TabICLClassifier
-            # from tabpfn.classifier import TabPFNClassifier
             model = TabICLClassifier(
                 device=device_to_use,
                 # ignore_pretraining_limits=True,
                 # ignore_pretraining_limits=not torch.cuda.is_available(),  # Allow CPU run if GPU is not available
-                # model_path=os.path.join(src.config.cache_dir_tabpfn, 'tabpfn-v2.5-classifier-v2.5_default.ckpt'),
             )
             n_classes = len(np.unique(y_train))
             print(f"Number of classes: {n_classes}")
         else:
             raise NotImplementedError("Regression task not implemented with TabICL yet")
-            # from tabpfn.regressor import TabPFNRegressor
-            # model = TabPFNRegressor(
-            #     device=device_to_use,
-            #     ignore_pretraining_limits=True,
-            #     # ignore_pretraining_limits=not torch.cuda.is_available(),  # Allow CPU run if GPU is not available
-            #     # model_path=os.path.join(src.config.cache_dir_tabpfn, 'tabpfn-v2.5-regressor-v2.5_default.ckpt'),
-            # )
     
     model.fit(X_train, y_train)
     print(f"{task_type} model training completed!")
@@ -438,7 +470,17 @@ def extract_interaction_info(interaction_obj, top_k=5):
         'top_interactions': sorted_interactions  # Only save top k interactions
     }
 
-def save_results(task_id, dataset, task_type, X_train, all_interactions, num_samples_to_process, output_path, index_types):
+def save_results(
+    task_id,
+    dataset,
+    task_type,
+    X_train,
+    all_interactions,
+    num_samples_to_process,
+    output_path,
+    index_types,
+    tabpfn_version,
+):
 
     # Extract top interactions information for all samples per index type
     interactions_data = {
@@ -449,7 +491,7 @@ def save_results(task_id, dataset, task_type, X_train, all_interactions, num_sam
         for index_type, interactions_list in all_interactions.items()
     }
 
-    # Save results to pickle file per index type - only store top interactions information
+    # Save JSON results per index type - only store top interactions information
     # index_tag = "_".join(index_types)
     # Initialize result_data and summary_data for return (will store last index_type's data)
     result_data = None
@@ -461,15 +503,23 @@ def save_results(task_id, dataset, task_type, X_train, all_interactions, num_sam
             'dataset_id': dataset.id,
             'dataset_name': dataset.name,
             'task_type': task_type,  # Add task type to result
+            'tabpfn_version': tabpfn_version,
             'num_samples_processed': num_samples_to_process,
             'num_features': X_train.shape[1],
             'index_type': index_type,
-            'interactions': interactions_data[index_type]  # Only save extracted info, not full objects
+            'interactions': [
+                {
+                    **interaction,
+                    'top_interactions': _interaction_records(
+                        interaction['top_interactions'], 'value'
+                    ),
+                }
+                for interaction in interactions_data[index_type]
+            ]  # Only save extracted info, not full objects
         }
 
-        filename = output_path / f'interactions_{task_id}_{index_type}.pkl'
-        with open(filename, 'wb') as f:
-            pickle.dump(result_data, f)
+        filename = output_path / f'interactions_{task_id}_{index_type}.json'
+        _write_json(filename, result_data)
 
         print(f"\n=== Results Saved ({index_type}) ===")
         print(f"Saved to: {filename}")
@@ -516,23 +566,27 @@ def save_results(task_id, dataset, task_type, X_train, all_interactions, num_sam
             }
         }
 
-    # Save summary to pickle file per index type
+    # Save summary as JSON records so multi-feature interactions remain unambiguous.
     for index_type, summary in per_index_summary.items():
         summary_data = {
             'task_id': task_id,
             'dataset_id': dataset.id,
             'dataset_name': dataset.name,
             'task_type': task_type,  # Add task type to summary
+            'tabpfn_version': tabpfn_version,
             'num_samples': summary['num_samples'],
             'index_type': index_type,
             'num_unique_interactions': summary['num_unique_interactions'],
-            'interaction_counts': summary['interaction_counts'],
-            'interaction_frequencies': summary['interaction_frequencies']
+            'interaction_counts': _interaction_records(
+                summary['interaction_counts'], 'count'
+            ),
+            'interaction_frequencies': _interaction_records(
+                summary['interaction_frequencies'], 'frequency_percent'
+            )
         }
 
-        summary_filename = output_path / f'interactions_summary_{task_id}_{index_type}.pkl'
-        with open(summary_filename, 'wb') as f:
-            pickle.dump(summary_data, f)
+        summary_filename = output_path / f'interactions_summary_{task_id}_{index_type}.json'
+        _write_json(summary_filename, summary_data)
 
         print(f"\n=== Summary Saved ({index_type}) ===")
         print(f"Saved to: {summary_filename}")
@@ -554,6 +608,7 @@ def save_results(task_id, dataset, task_type, X_train, all_interactions, num_sam
             'dataset_id': dataset.id,
             'dataset_name': dataset.name,
             'task_type': task_type,
+            'tabpfn_version': tabpfn_version,
             'num_samples_processed': 0,
             'num_features': X_train.shape[1],
             'index_type': 'none',
@@ -564,6 +619,7 @@ def save_results(task_id, dataset, task_type, X_train, all_interactions, num_sam
             'dataset_id': dataset.id,
             'dataset_name': dataset.name,
             'task_type': task_type,
+            'tabpfn_version': tabpfn_version,
             'num_samples': 0,
             'index_type': 'none',
             'num_unique_interactions': 0,
@@ -576,7 +632,8 @@ def process_task(
     task_id,
     num_samples=2,
     index_types=None,
-    output_dir='interaction_result'
+    output_dir='interaction_result',
+    tabpfn_version='v3',
 ):
     """
     Process a single task and save interaction results
@@ -586,19 +643,24 @@ def process_task(
         num_samples: Number of training samples to process (default: 2)
         index_types: List of interaction index types to compute
         output_dir: Output directory for saved files (default: 'interaction_result')
+        tabpfn_version: TabPFN model version: v2, v2.5, v2.6, or v3
     
     Returns:
         tuple: (result_data, summary_data) dictionaries
     """
-    # import openml
-    # Create output directory if it doesn't exist
-    output_path = Path(output_dir)
+    if index_types is None:
+        index_types = ["fbii", "fsii", "stii", "bii", "sii", "fourier", "mobius"]
+
+    tabpfn_version = normalize_tabpfn_version(tabpfn_version)
+
+    # Keep outputs from different foundation-model versions isolated.
+    output_path = Path(output_dir) / f"tabpfn_{tabpfn_version.replace('.', '_')}"
     output_path.mkdir(parents=True, exist_ok=True)
 
     # Check if already done
     all_completed = True
     for index_type in index_types:
-        summary_filename = output_path / f'interactions_summary_{task_id}_{index_type}.pkl'
+        summary_filename = output_path / f'interactions_summary_{task_id}_{index_type}.json'
         if not summary_filename.exists():
             all_completed = False
     if all_completed:
@@ -607,7 +669,12 @@ def process_task(
 
             
     dataset, task_type, X_train, X_test, y_train, y_test = get_data(task_id)
-    model = get_fitted_model(task_type, X_train, y_train)
+    model = get_fitted_model(
+        task_type,
+        X_train,
+        y_train,
+        tabpfn_version=tabpfn_version,
+    )
     eval_fitted_model(model, task_type, X_train, y_train, X_test, y_test)
     all_interactions, num_samples_to_process = run_spex(
         model=model,
@@ -616,7 +683,17 @@ def process_task(
         task_type=task_type,
         index_types=index_types
     )
-    result_data, summary_data = save_results(task_id, dataset, task_type, X_train, all_interactions, num_samples_to_process, output_path, index_types)
+    result_data, summary_data = save_results(
+        task_id,
+        dataset,
+        task_type,
+        X_train,
+        all_interactions,
+        num_samples_to_process,
+        output_path,
+        index_types,
+        tabpfn_version,
+    )
     return result_data, summary_data
 
 

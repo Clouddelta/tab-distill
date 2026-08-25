@@ -7,11 +7,11 @@ Two experiments are run for each task:
   1. SPEX index comparison (compare_index_performance.py):
      Compares EBM performance using interactions from different SPEX indices
      (FBII, FSII, STII, BII, SII, Fourier, Mobius).
-     Requires interaction pickles from the interaction_search step.
+     Requires interaction JSON files from the interaction_search step.
 
   2. Baseline comparison (rulefit_baseline_ebm.py):
      Compares EBM with FAST auto-discovered interactions vs RuleFit-selected
-     interactions. Standalone -- no pre-computed pickles needed.
+     interactions. Standalone -- no pre-computed interaction files needed.
 
 Prerequisites:
     pip install interpret imodels openml
@@ -133,7 +133,7 @@ def main():
     parser.add_argument(
         "--interaction-dir", type=str,
         default=str(SCRIPT_DIR.parent / "interaction_search" / "interaction_output"),
-        help="Directory with interaction pickle files from interaction_search step",
+        help="Directory with interaction JSON files from interaction_search step",
     )
     parser.add_argument(
         "--output-dir", type=str, default=str(SCRIPT_DIR / "output"),

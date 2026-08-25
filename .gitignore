@@ -4,6 +4,8 @@ TabPFN.tar.gz
 # Outputs
 results
 results_azure
+tabarena_result/
+tabarena_result_fixed/
 **logs
 **wandb
 

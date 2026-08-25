@@ -19,17 +19,33 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge, RidgeCV
 from sklearn.neighbors import KNeighborsRegressor
 import pickle
+import os
 from pathlib import Path
 from collections import defaultdict
 
 # Try to import TabPFN, provide alternative if not available
 try:
     from tabpfn import TabPFNRegressor
+    from tabpfn.constants import ModelVersion
     TABPFN_AVAILABLE = True
 except ImportError:
     print("TabPFN not installed. Install with: pip install tabpfn")
     print("Running experiment with sklearn models only.")
     TABPFN_AVAILABLE = False
+
+TABPFN_VERSION_NAMES = {
+    "v2": ModelVersion.V2 if TABPFN_AVAILABLE else None,
+    "v2.5": ModelVersion.V2_5 if TABPFN_AVAILABLE else None,
+    "v2.6": ModelVersion.V2_6 if TABPFN_AVAILABLE else None,
+    "v3": ModelVersion.V3 if TABPFN_AVAILABLE else None,
+}
+TABPFN_VERSION = os.environ.get("TABPFN_VERSION", "v3").strip().lower()
+if not TABPFN_VERSION.startswith("v"):
+    TABPFN_VERSION = f"v{TABPFN_VERSION}"
+if TABPFN_VERSION not in TABPFN_VERSION_NAMES:
+    choices = ", ".join(TABPFN_VERSION_NAMES)
+    raise ValueError(f"Unsupported TABPFN_VERSION={TABPFN_VERSION!r}; choose one of: {choices}")
+TABPFN_OUTPUT_TAG = f"tabpfn_{TABPFN_VERSION.replace('.', '_')}"
 
 # Try to import EBM from interpret
 try:
@@ -168,7 +184,10 @@ def run_single_trial(X_train, y_train, X_test, y_test):
     # TabPFN
     if TABPFN_AVAILABLE:
         try:
-            tabpfn = TabPFNRegressor(device='cuda')
+            tabpfn = TabPFNRegressor.create_default_for_version(
+                TABPFN_VERSION_NAMES[TABPFN_VERSION],
+                device='cuda',
+            )
             tabpfn.fit(X_train, y_train)
             results['TabPFN'] = r2_score(y_test, tabpfn.predict(X_test))
         except Exception as e:
@@ -277,14 +296,16 @@ def run_low_data_regime_experiment():
     plt.grid(True, alpha=0.3)
     plt.xscale('log')
     plt.tight_layout()
-    plt.savefig('low_data_regime.png', dpi=150, bbox_inches='tight')
+    plot_path = f'low_data_regime_{TABPFN_OUTPUT_TAG}.png'
+    results_path = f'low_data_regime_results_{TABPFN_OUTPUT_TAG}.pkl'
+    plt.savefig(plot_path, dpi=150, bbox_inches='tight')
     
     # Save results
-    with open('low_data_regime_results.pkl', 'wb') as f:
-        pickle.dump({'train_sizes': train_sizes, 'results': dict(results_by_train_size), 'plot_data': plot_data}, f)
+    with open(results_path, 'wb') as f:
+        pickle.dump({'tabpfn_version': TABPFN_VERSION, 'train_sizes': train_sizes, 'results': dict(results_by_train_size), 'plot_data': plot_data}, f)
     
-    print(f"\nResults saved to 'low_data_regime_results.pkl'")
-    print(f"Plot saved to 'low_data_regime.png'")
+    print(f"\nResults saved to '{results_path}'")
+    print(f"Plot saved to '{plot_path}'")
     
     return results_by_train_size
 
@@ -346,14 +367,16 @@ def run_noise_robustness_experiment():
     plt.legend(fontsize=11)
     plt.grid(True, alpha=0.3)
     plt.tight_layout()
-    plt.savefig('noise_robustness.png', dpi=150, bbox_inches='tight')
+    plot_path = f'noise_robustness_{TABPFN_OUTPUT_TAG}.png'
+    results_path = f'noise_robustness_results_{TABPFN_OUTPUT_TAG}.pkl'
+    plt.savefig(plot_path, dpi=150, bbox_inches='tight')
     
     # Save results
-    with open('noise_robustness_results.pkl', 'wb') as f:
-        pickle.dump({'noise_levels': noise_levels, 'results': dict(results_by_noise), 'plot_data': plot_data}, f)
+    with open(results_path, 'wb') as f:
+        pickle.dump({'tabpfn_version': TABPFN_VERSION, 'noise_levels': noise_levels, 'results': dict(results_by_noise), 'plot_data': plot_data}, f)
     
-    print(f"\nResults saved to 'noise_robustness_results.pkl'")
-    print(f"Plot saved to 'noise_robustness.png'")
+    print(f"\nResults saved to '{results_path}'")
+    print(f"Plot saved to '{plot_path}'")
     
     return results_by_noise
 
@@ -416,14 +439,16 @@ def run_extreme_sparsity_experiment():
     plt.grid(True, alpha=0.3)
     plt.xticks(extreme_sparsities)
     plt.tight_layout()
-    plt.savefig('extreme_sparsity.png', dpi=150, bbox_inches='tight')
+    plot_path = f'extreme_sparsity_{TABPFN_OUTPUT_TAG}.png'
+    results_path = f'extreme_sparsity_results_{TABPFN_OUTPUT_TAG}.pkl'
+    plt.savefig(plot_path, dpi=150, bbox_inches='tight')
     
     # Save results
-    with open('extreme_sparsity_results.pkl', 'wb') as f:
-        pickle.dump({'sparsities': extreme_sparsities, 'results': dict(results_by_extreme_sparsity), 'plot_data': plot_data}, f)
+    with open(results_path, 'wb') as f:
+        pickle.dump({'tabpfn_version': TABPFN_VERSION, 'sparsities': extreme_sparsities, 'results': dict(results_by_extreme_sparsity), 'plot_data': plot_data}, f)
     
-    print(f"\nResults saved to 'extreme_sparsity_results.pkl'")
-    print(f"Plot saved to 'extreme_sparsity.png'")
+    print(f"\nResults saved to '{results_path}'")
+    print(f"Plot saved to '{plot_path}'")
     
     return results_by_extreme_sparsity
 
@@ -431,6 +456,7 @@ def run_extreme_sparsity_experiment():
 if __name__ == "__main__":
     print("\nTabPFN Fourier Sparse Functions Experiment")
     print("=" * 70)
+    print(f"TabPFN model generation: {TABPFN_VERSION}")
     print(f"\nAll experiments average results over {N_SEEDS} random seeds")
     print("Error bars show standard error of the mean")
     print("Results and plots are saved to pickle files for later analysis")
@@ -453,11 +479,11 @@ if __name__ == "__main__":
     print("All experiments complete!")
     print("\nGenerated files:")
     print("  Plots:")
-    print("    - low_data_regime.png")
-    print("    - noise_robustness.png")
-    print("    - extreme_sparsity.png")
+    print(f"    - low_data_regime_{TABPFN_OUTPUT_TAG}.png")
+    print(f"    - noise_robustness_{TABPFN_OUTPUT_TAG}.png")
+    print(f"    - extreme_sparsity_{TABPFN_OUTPUT_TAG}.png")
     print("  Results (pickle files):")
-    print("    - low_data_regime_results.pkl")
-    print("    - noise_robustness_results.pkl")
-    print("    - extreme_sparsity_results.pkl")
+    print(f"    - low_data_regime_results_{TABPFN_OUTPUT_TAG}.pkl")
+    print(f"    - noise_robustness_results_{TABPFN_OUTPUT_TAG}.pkl")
+    print(f"    - extreme_sparsity_results_{TABPFN_OUTPUT_TAG}.pkl")
     print("="*70)

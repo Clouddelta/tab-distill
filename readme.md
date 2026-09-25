@@ -73,20 +73,12 @@ The output should contain `v2`, `v2.5`, `v2.6`, and `v3`.
 
 The first OpenML or TabPFN run requires network access to download datasets and model weights. The main scripts use the libraries' default cache locations. `src/config.py` is only used by the alternative helpers under `src/`; if you run those helpers outside the authors' server environment, update `cache_dir_openml` to a writable local directory and remove the fallback `ValueError` first.
 
-#### Optional experiment dependencies
-
-- The PMLB Table 1 pipeline additionally imports `pmlb` and `pygam`, which are not direct dependencies in `pyproject.toml`. Run it with an isolated dependency overlay:
-
-  ```bash
-  uv run --with pmlb --with pygam --with xgboost python experiments/EBM_comparison/run.py --tabpfn-version v3
-  ```
-
 TabDistill relies heavily on, and includes small modifications to, the [SPEX](https://github.com/basics-lab/spectral-explain) library.
 
 ### Organization
 
 - **`src/`** — importable utilities, `config.py`, Talent OpenML helpers, vendored `spectralexplain`.
-- **`experiments/`** — runnable pipelines: `interaction_search/` (TabArena interaction JSON files), `TabDistill_downstream_comparison/` (index and baseline comparisons), `EBM_comparison/` (PMLB Table 1).
+- **`experiments/`** — runnable pipelines: `interaction_search/` (TabArena interaction JSON files), `TabDistill_downstream_comparison/` (index and baseline comparisons).
 - **`notebooks/`** — EDA and case study notebooks (and related scripts).
 
 ### Dataset
@@ -139,14 +131,6 @@ uv run python experiments/TabDistill_downstream_comparison/compare_index_perform
 ```bash
 uv run python experiments/TabDistill_downstream_comparison/run.py --experiment all
 uv run python experiments/TabDistill_downstream_comparison/run.py --tasks 363615 363698 --experiment index --interaction-dir experiments/interaction_search/interaction_1_14_2026_500/tabpfn_v3
-```
-
-**4. PMLB Table 1 pipeline**
-
-`experiments/EBM_comparison/run.py` — select the TabPFN generation with `--tabpfn-version`. Output CSV names and their `Method` column include the selected version.
-
-```bash
-uv run --with pmlb --with pygam --with xgboost python experiments/EBM_comparison/run.py --tabpfn-version v2.5
 ```
 
 #### Supported TabPFN generations
